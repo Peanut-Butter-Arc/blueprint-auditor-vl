@@ -149,7 +149,7 @@ export function BenchmarkLabView() {
             ) : (
               <Play className="h-3.5 w-3.5 fill-current" />
             )}
-            Run Benchmark Suite (3 Sheets)
+            Run Benchmark Suite (5 Boards)
           </button>
         </div>
       </div>
@@ -311,7 +311,7 @@ export function BenchmarkLabView() {
               Verified Local Benchmark Run — {new Date(report.generatedAt).toLocaleTimeString()}
             </h3>
             <span className="font-mono text-[10px] text-slate-400">
-              3/3 blueprints tiled & tool-verified live
+              {report.perBlueprint.length}/{report.perBlueprint.length} boards tiled &amp; tool-verified live
             </span>
           </div>
           <p className="mb-3 text-[11px] text-slate-300">{report.methodology}</p>

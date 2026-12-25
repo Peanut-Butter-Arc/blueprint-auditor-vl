@@ -20,12 +20,28 @@ body {
   font-family: var(--font-sans);
 }
 
+/* Native modal dialog scroll containment per Modern Web Guidance */
+dialog:modal {
+  overscroll-behavior: contain;
+}
+dialog::backdrop {
+  background: rgba(3, 6, 14, 0.78);
+  backdrop-filter: blur(6px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+:where(a:any-link, button, select, input, textarea):focus-visible {
+  outline: 2px solid #38bdf8;
+  outline-offset: 2px;
+}
+
 .blueprint-dot-bg {
   background-color: #070b14;
   background-image:
     radial-gradient(rgba(56, 189, 248, 0.14) 1px, transparent 1px),
-    linear-gradient(rgba(30, 42, 66, 0.25) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(30, 42, 66, 0.25) 1px, transparent 1px);
+    linear-gradient(rgba(30, 42, 66, 0.22) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(30, 42, 66, 0.22) 1px, transparent 1px);
   background-size: 28px 28px, 112px 112px, 112px 112px;
 }
 
@@ -42,7 +58,6 @@ body {
   animation: bboxPulse 1.8s ease-in-out infinite;
 }
 
-/* Crisp dark scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -51,9 +66,9 @@ body {
   background: #0a101d;
 }
 ::-webkit-scrollbar-thumb {
-  background: #253450;
+  background: #2b3c5d;
   border-radius: 3px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #364b73;
+  background: #3d5480;
 }

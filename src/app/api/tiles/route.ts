@@ -8,7 +8,9 @@ export const dynamic = "force-dynamic";
 
 const TileRequestSchema = z.object({
   blueprintId: z.string().optional(),
+  side: z.enum(["top", "bottom"]).optional(),
   imageDataUrl: z.string().optional(),
+  imagePublicPath: z.string().optional(),
   svgContent: z.string().optional(),
 });
 
@@ -20,13 +22,21 @@ export async function POST(req: NextRequest) {
       if (!bp) {
         return NextResponse.json({ error: `Unknown blueprintId: ${body.blueprintId}` }, { status: 404 });
       }
-      const result = await generateBlueprintTiles({ svgContent: bp.svgContent, imageDataUrl: bp.imageDataUrl });
+      const chosenPath =
+        body.side === "bottom" && bp.bottomImagePublicPath
+          ? bp.bottomImagePublicPath
+          : bp.imagePublicPath;
+      const result = await generateBlueprintTiles({
+        svgContent: bp.svgContent,
+        imageDataUrl: bp.imageDataUrl,
+        imagePublicPath: chosenPath,
+      });
       return NextResponse.json(result);
     }
 
-    if (!body.imageDataUrl && !body.svgContent) {
+    if (!body.imageDataUrl && !body.svgContent && !body.imagePublicPath) {
       return NextResponse.json(
-        { error: "Provide blueprintId, svgContent, or imageDataUrl." },
+        { error: "Provide blueprintId, svgContent, imagePublicPath, or imageDataUrl." },
         { status: 400 }
       );
     }
@@ -34,6 +44,7 @@ export async function POST(req: NextRequest) {
     const result = await generateBlueprintTiles({
       svgContent: body.svgContent,
       imageDataUrl: body.imageDataUrl,
+      imagePublicPath: body.imagePublicPath,
     });
     return NextResponse.json(result);
   } catch (err) {

@@ -9,6 +9,7 @@ import type {
 } from "@/lib/types";
 import type { ChatCompletionMessageParam } from "openai/resources/chat/completions";
 import { ENGINEERING_TOOL_DEFINITIONS, executeEngineeringTool } from "@/lib/engineering/tools";
+import { buildKicadSpecSummary } from "@/lib/blueprint/kicadParser";
 import { generateBlueprintTiles } from "@/lib/blueprint/tiler";
 import {
   createNebiusClient,
@@ -122,6 +123,7 @@ interface DemoCheckSpec {
   title: string;
   drawingCallout: string;
   bboxNorm: [number, number, number, number];
+  boardSide?: "top" | "bottom";
   bomLineId?: string;
   specClause: string;
   visualEvidence: string;
@@ -138,6 +140,230 @@ function getDemoBlueprintPlan(bpId: string): {
   executiveSummary: string;
   costDeltaUsd: number;
 } {
+  if (bpId === "sumo-v2-compact") {
+    return {
+      thinkingStage1:
+        "Structuring real hardware package SUMO-V2-COMPACT (94×36 mm, −46.8% area vs V1, KiCad 10: 672 A* segments, 90 vias, 0 DRC errors, 0 silk_overlap). Extracted power net widths: BAT+/VBAT_RAW/VBAT_PROT = 0.25–0.50 mm (9.8–19.7 mil), motor outputs M_FL1..M_RR2 = 0.25–0.45 mm (9.8–17.7 mil).",
+      thinkingStage2: [
+        "Auditing real KiCad 10 copper net widths on Top (J_BAT 2S LiPo bus): although KiCad DRC reports 0 errors, the A* autorouter narrowed BAT+ and VBAT_RAW segments down to 0.25 mm (9.8 mil) vs V1's 1.50 mm. Calling verify_pcb_trace_ampacity at 3.0 A 4WD stall current (1 oz Cu, ΔT=10°C)...",
+        "Auditing TB6612FNG motor outputs M_FL1..M_RR2 (U2/U3 → FL/RL/FR/RR headers): autorouter narrowed traces from 1.20 mm (V1) to 0.25–0.45 mm (9.8–17.7 mil). Calling verify_pcb_trace_ampacity at 1.5 A motor stall peak...",
+        "Flipping to Bottom render under U2: green MP1584EN buck (17.0 mm wide) fits between U2 socket pin rows (17.78 mm center-to-center), leaving only 0.39 mm per side to through-hole solder tails. Calling verify_clearance_dimension against 1.0 mm assembly clearance...",
+        "Checking Bottom bulk capacitors C_BULK1/C_BULK2 (470–1000 µF, 16 V rated on 8.4 V max 2S LiPo) and verifying 28 JLCPCB Basic SMD parts (0 Extended, 0 silkscreen overlaps) via verify_capacitor_derating...",
+      ],
+      thinkingStage3:
+        "Arbitration complete: KiCad DRC passed with 0 errors, yet physics verification caught 2 CRITICAL IPC-2221 thermal bottlenecks introduced by the V2 A* autorouter (BAT+ 0.25 mm → 3.4× overloaded; motor nets 0.25 mm → 1.7× overloaded) plus 1 DFM mechanical clearance warning (0.39 mm beside U2 pins). Hold JLCPCB order until power & motor net classes are widened.",
+      checks: [
+        {
+          id: "F-01",
+          severity: "CRITICAL",
+          category: "IPC-2221 Regression (KiCad Missed)",
+          title: "A* autorouter narrowed BAT+ / VBAT_RAW to 0.25 mm (9.8 mil)",
+          drawingCallout: "J_BAT · BAT+ / VBAT_RAW (9.8 mil)",
+          bboxNorm: [0.415, 0.72, 0.278, 0.22],
+          boardSide: "top",
+          bomLineId: "THT-03",
+          specClause: "IPC-2221-BAT",
+          visualEvidence:
+            "Real KiCad 10 file sumo_v2_compact.kicad_pcb contains 0.25 mm (9.8 mil) segments on BAT+/VBAT_RAW/VBAT_PROT (down from 1.50 mm in V1). KiCad DRC passed with 0 errors because DRC checks clearance, not current density.",
+          recommendedAction:
+            "Set a KiCad netclass 'Power' with min_width = 1.50 mm (59.1 mil) or polygon pour for BAT+, VBAT_RAW, VBAT_PROT, and +5V_REG before re-running Gerber export.",
+          toolName: "verify_pcb_trace_ampacity",
+          toolArgs: {
+            netName: "BAT+ / VBAT_RAW (V2 A*)",
+            currentA: 3.0,
+            traceWidthMil: 9.8,
+            copperOz: 1,
+            tempRiseC: 10,
+            layerType: "external",
+          },
+        },
+        {
+          id: "F-02",
+          severity: "CRITICAL",
+          category: "IPC-2221 Regression (KiCad Missed)",
+          title: "Motor traces M_FL1..M_RR2 narrowed from 1.20 mm to 0.25 mm",
+          drawingCallout: "U2 / FL / RL · 0.25–0.45 mm",
+          bboxNorm: [0.08, 0.545, 0.23, 0.38],
+          boardSide: "top",
+          bomLineId: "THT-03",
+          specClause: "IPC-2221-MOT",
+          visualEvidence:
+            "All 8 TB6612FNG motor output nets (M_FL1..M_RR2) drop down to 0.25 mm (9.8 mil) segments near socket transitions (vs uniform 1.20 mm / 47.2 mil in V1).",
+          recommendedAction:
+            "Lock netclass 'Motor' to ≥ 0.80–1.20 mm (31.5–47.2 mil) and re-route neckdowns near U2/U3 and motor headers.",
+          toolName: "verify_pcb_trace_ampacity",
+          toolArgs: {
+            netName: "M_FL1..M_RR2 (TB6612FNG)",
+            currentA: 1.5,
+            traceWidthMil: 9.8,
+            copperOz: 1,
+            tempRiseC: 10,
+            layerType: "external",
+          },
+        },
+        {
+          id: "F-03",
+          severity: "WARNING",
+          category: "Mechanical DFM (Bottom)",
+          title: "Tight 0.39 mm/side clearance between MP1584EN & U2 pin rows",
+          drawingCallout: "MP1584EN ↔ U2 THT pins (Bottom)",
+          bboxNorm: [0.678, 0.175, 0.222, 0.44],
+          boardSide: "bottom",
+          bomLineId: "THT-01",
+          specClause: "DFM-THT-CLEAR",
+          visualEvidence:
+            "On Bottom face under U2, the green MP1584EN buck PCB (17.0 mm wide) sits directly between U2's 17.78 mm-spaced THT pin rows, leaving 0.39 mm per side.",
+          recommendedAction:
+            "Keep mandatory flush pin-trim + Kapton tape insulation step before soldering MP1584EN, or switch to the narrower Mini-360 module (11.0 mm wide → 3.39 mm/side).",
+          toolName: "verify_clearance_dimension",
+          toolArgs: {
+            featureLabel: "MP1584EN to U2 THT pin rows",
+            measuredMm: 0.39,
+            limitMm: 1.0,
+            standardRef: "DFM-THT-CLEAR",
+            mode: "min",
+          },
+        },
+        {
+          id: "F-04",
+          severity: "VERIFIED",
+          category: "Derating & DRC Fixed",
+          title: "C_BULK1/2 (16 V) derating passes & 0 silkscreen DRC errors",
+          drawingCallout: "C_BULK1, C_BULK2 · 16V (Bottom)",
+          bboxNorm: [0.068, 0.205, 0.252, 0.325],
+          boardSide: "bottom",
+          bomLineId: "THT-02",
+          specClause: "DER-CAP-16V",
+          visualEvidence:
+            "Dual 470–1000 µF 16 V electrolytic caps sit cleanly on the 8.4 V max 2S LiPo rail (47.5% margin). All 3 silkscreen overlaps from V1 are now resolved (0 silk_overlap), and 28/28 JLCPCB Basic SMD codes reconcile.",
+          recommendedAction: "Approved — no changes required on C_BULK1/2 or SMD BOM.",
+          toolName: "verify_capacitor_derating",
+          toolArgs: {
+            designator: "C_BULK1, C_BULK2",
+            railVoltageV: 8.4,
+            ratedVoltageV: 16,
+            minDeratingPct: 40,
+            capacitorType: "Alu Electrolytic",
+          },
+        },
+      ],
+      executiveSummary:
+        "HOLD JLCPCB FABRICATION — Even though KiCad 10 DRC reports 0 errors and fixed all 3 V1 silkscreen overlaps (−46.8% board area), the V2 A* autorouter introduced 2 CRITICAL IPC-2221 regressions: BAT+/VBAT_RAW narrowed from 1.50 mm to 0.25 mm (3.4× overloaded at 3.0 A stall) and motor nets narrowed from 1.20 mm to 0.25 mm. Bottom MP1584EN clearance under U2 (0.39 mm/side) also requires flush trim + Kapton tape (or Mini-360).",
+      costDeltaUsd: 0,
+    };
+  }
+
+  if (bpId === "sumo-4wd-v1") {
+    return {
+      thinkingStage1:
+        "Structuring real hardware baseline SUMO-4WD-V1 (86×74 mm, 214 segments, 0 DRC errors, 3 real silk_overlap warnings, 28 JLCPCB Basic SMD parts across 9 LCSC codes). Power bus BAT+ = 1.50 mm, motor traces = 1.20 mm.",
+      thinkingStage2: [
+        "Inspecting V1 DRC report and silkscreen around bottom motor headers (J_M_FR↔J_M_RR, J_M_FL↔J_M_RL) and Q2↔R2. Calling verify_clearance_dimension against 0.15 mm silkscreen spacing...",
+        "Checking main battery bus BAT+ / VBAT_RAW (1.50 mm / 59.1 mil, 1 oz Cu) exiting J_BAT through Q1/Q2 AO3401A protection stage. Calling verify_pcb_trace_ampacity at 3.0 A stall...",
+        "Checking TB6612FNG motor channels M_FL1..M_RR2 (1.20 mm / 47.2 mil). Calling verify_pcb_trace_ampacity at 1.5 A stall peak...",
+        "Reconciling Top-side JLCPCB Basic Economic SMT parts (28 components across 9 LCSC Basic codes, 0 Extended) via verify_bom_reconciliation...",
+      ],
+      thinkingStage3:
+        "SUMO-4WD-V1 is electrically robust (1.50 mm power & 1.20 mm motor traces both pass IPC-2221 with margin). Only 3 minor cosmetic silkscreen overlap warnings remain (all fixed in V2 Compact). Disposition: APPROVED WITH WARNINGS.",
+      checks: [
+        {
+          id: "F-01",
+          severity: "WARNING",
+          category: "KiCad Silkscreen DRC",
+          title: "3 silkscreen courtyard overlaps (J_M_FR↔RR, FL↔RL, R2↔Q2)",
+          drawingCallout: "J_M_FR / J_M_RR (0.0 mm gap)",
+          bboxNorm: [0.552, 0.84, 0.148, 0.105],
+          boardSide: "top",
+          bomLineId: "MOT-R",
+          specClause: "KICAD-DRC-SILK",
+          visualEvidence:
+            "sumo_4wd_v1_drc.json reports 3 real silk_overlap warnings on F.Silkscreen: J_M_FR↔J_M_RR, J_M_RL↔J_M_FL, and R2↔Q2 reference label.",
+          recommendedAction:
+            "Nudge silkscreen outlines by ≥ 0.2 mm (already resolved in SUMO-V2-COMPACT).",
+          toolName: "verify_clearance_dimension",
+          toolArgs: {
+            featureLabel: "Silkscreen clearance (J_M_FR↔J_M_RR & R2↔Q2)",
+            measuredMm: 0,
+            limitMm: 0.15,
+            standardRef: "KICAD-DRC-SILK",
+            mode: "min",
+          },
+        },
+        {
+          id: "F-02",
+          severity: "VERIFIED",
+          category: "IPC-2221 Power Bus",
+          title: "BAT+ / VBAT_RAW (1.50 mm / 59.1 mil) passes 3.0 A stall",
+          drawingCallout: "J_BAT / Q1 / Q2 · 1.50 mm Cu",
+          bboxNorm: [0.708, 0.062, 0.195, 0.285],
+          boardSide: "top",
+          bomLineId: "THT-03",
+          specClause: "IPC-2221-BAT",
+          visualEvidence:
+            "Main 2S LiPo battery bus routed at full 1.50 mm (59.1 mil) width across J_BAT, J_SW, and AO3401A stage.",
+          recommendedAction: "Preserve this 1.50 mm power netclass in V2 Compact.",
+          toolName: "verify_pcb_trace_ampacity",
+          toolArgs: {
+            netName: "BAT+ / VBAT_RAW (V1)",
+            currentA: 3.0,
+            traceWidthMil: 59.1,
+            copperOz: 1,
+            tempRiseC: 10,
+            layerType: "external",
+          },
+        },
+        {
+          id: "F-03",
+          severity: "VERIFIED",
+          category: "IPC-2221 Motor Channels",
+          title: "Motor traces (1.20 mm / 47.2 mil) pass 1.5 A with +116% margin",
+          drawingCallout: "U2 / FL / RL · 1.20 mm Cu",
+          bboxNorm: [0.155, 0.59, 0.248, 0.345],
+          boardSide: "top",
+          bomLineId: "MOT-L",
+          specClause: "IPC-2221-MOT",
+          visualEvidence:
+            "All 8 TB6612FNG motor outputs M_FL1..M_RR2 maintain uniform 1.20 mm (47.2 mil) copper traces straight into headers.",
+          recommendedAction: "No change required; adopt ≥ 1.0–1.2 mm rule on V2.",
+          toolName: "verify_pcb_trace_ampacity",
+          toolArgs: {
+            netName: "M_FL1..M_RR2 (V1)",
+            currentA: 1.5,
+            traceWidthMil: 47.2,
+            copperOz: 1,
+            tempRiseC: 10,
+            layerType: "external",
+          },
+        },
+        {
+          id: "F-04",
+          severity: "VERIFIED",
+          category: "JLCPCB BOM Reconciliation",
+          title: "28 Top SMD parts reconcile 1:1 with 9 Basic LCSC codes",
+          drawingCallout: "D3 / C3 / R3 / R4 (0 Extended)",
+          bboxNorm: [0.365, 0.125, 0.115, 0.335],
+          boardSide: "top",
+          bomLineId: "SMD-ALL",
+          specClause: "PROC-JLCPCB-BASIC",
+          visualEvidence:
+            "jlcpcb_bom.csv and Top CPL list exactly 28 Basic SMD placements across 9 LCSC codes with zero extended-part feeder fees.",
+          recommendedAction: "Approved for Economic SMT assembly on JLCPCB.",
+          toolName: "verify_bom_reconciliation",
+          toolArgs: {
+            partNumber: "JLCPCB-BASIC-9LCSC",
+            drawingCallout: "28 SMD Basic Parts",
+            drawingCount: 28,
+            bomQty: 28,
+            unitCostUsd: 0.03,
+          },
+        },
+      ],
+      executiveSummary:
+        "SUMO-4WD-V1 passes every electrical and thermal check (1.50 mm BAT+ bus and 1.20 mm motor channels both clear IPC-2221 comfortably, and 28/28 JLCPCB Basic SMD parts reconcile 1:1). Only 3 minor cosmetic silkscreen overlaps were flagged (fixed in V2 Compact).",
+      costDeltaUsd: 0,
+    };
+  }
+
   if (bpId === "pcb-nv-209-jetson-carrier") {
     return {
       thinkingStage1:
@@ -486,6 +712,7 @@ export async function* runDemoReplayCascade(
   const tiling = await generateBlueprintTiles({
     svgContent: bp.svgContent,
     imageDataUrl: bp.imageDataUrl,
+    imagePublicPath: bp.imagePublicPath,
   });
 
   yield {
@@ -593,6 +820,7 @@ export async function* runDemoReplayCascade(
       drawingCallout: check.drawingCallout,
       tileId,
       bboxNorm: check.bboxNorm,
+      boardSide: check.boardSide,
       bomLineId: check.bomLineId,
       specClause: check.specClause,
       visualEvidence: check.visualEvidence,
@@ -735,7 +963,12 @@ export async function* runLiveNemotronCascade(
   const tiling = await generateBlueprintTiles({
     svgContent: bp.svgContent,
     imageDataUrl: bp.imageDataUrl,
+    imagePublicPath: bp.imagePublicPath,
   });
+
+  const kicadContext = bp.kicadSummary
+    ? `\n\n${buildKicadSpecSummary(bp.kicadSummary, bp.drcSummary)}`
+    : "";
 
   yield {
     type: "tiles_ready",
@@ -778,7 +1011,7 @@ export async function* runLiveNemotronCascade(
           },
           {
             role: "user",
-            content: `Blueprint: ${bp.code} (${bp.title})\n\nBOM CSV:\n${bp.bomCsv}\n\nRegulatory Specs:\n${bp.specMarkdown}\n\nReturn a concise JSON object with key "checks" listing part callouts, specs to verify visually, and which calculator applies.`,
+            content: `Blueprint: ${bp.code} (${bp.title})\n\nBOM CSV:\n${bp.bomCsv}\n\nRegulatory Specs:\n${bp.specMarkdown}${kicadContext}\n\nReturn a concise JSON object with key "checks" listing part callouts, specs to verify visually, and which calculator applies.`,
           },
         ],
       });
@@ -858,7 +1091,7 @@ export async function* runLiveNemotronCascade(
     > = [
       {
         type: "text",
-        text: `Audit engineering blueprint ${bp.code} (${bp.title}).\n\nStructured checklist from Stage 1:\n${structuredChecklist}\n\nBOM CSV:\n${bp.bomCsv}\n\nSpecs:\n${bp.specMarkdown}\n\nRULES:\n1. ALWAYS call the provided deterministic calculator tools to verify every engineering limit, ampacity, derating, structural load, clearance, and BOM count you inspect.\n2. After completing all tool calls, output a final JSON object ONLY (in markdown json block) with shape:\n{"findings":[{"id":"F-01","severity":"CRITICAL|WARNING|VERIFIED","category":"...","title":"...","drawingCallout":"...","tileId":"T1","bboxNorm":[x,y,w,h],"bomLineId":"BOM-01","specClause":"...","visualEvidence":"...","calculationProof":"...","recommendedAction":"..."}]}\nNormalized bboxNorm values must be in [0,1] relative to the full overview image.\n\nOverview image (full sheet [0,0,1,1]):`,
+        text: `Audit engineering blueprint ${bp.code} (${bp.title}).\n\nStructured checklist from Stage 1:\n${structuredChecklist}\n\nBOM CSV:\n${bp.bomCsv}\n\nSpecs:\n${bp.specMarkdown}${kicadContext}\n\nRULES:\n1. ALWAYS call the provided deterministic calculator tools to verify every engineering limit, ampacity, derating, structural load, clearance, and BOM count you inspect.\n2. After completing all tool calls, output a final JSON object ONLY (in markdown json block) with shape:\n{"findings":[{"id":"F-01","severity":"CRITICAL|WARNING|VERIFIED","category":"...","title":"...","drawingCallout":"...","tileId":"T1","bboxNorm":[x,y,w,h],"bomLineId":"BOM-01","specClause":"...","visualEvidence":"...","calculationProof":"...","recommendedAction":"..."}]}\nNormalized bboxNorm values must be in [0,1] relative to the full overview image.\n\nOverview image (full sheet [0,0,1,1]):`,
       },
       { type: "image_url", image_url: { url: tiling.overviewDataUrl } },
     ];

@@ -2,11 +2,13 @@ export type Severity = "CRITICAL" | "WARNING" | "VERIFIED";
 
 export type AuditMode = "demo" | "live";
 
+export type BoardSide = "top" | "bottom";
+
 export type CascadeStageId = "lightning" | "super_vl" | "ultra";
 
 export type TilerBackend = "nebius-gpu-worker" | "local-sharp-tiler";
 
-/** Normalized bounding box [x, y, w, h] in 0..1 coordinates over the full blueprint. */
+/** Normalized bounding box [x, y, w, h] in 0..1 coordinates over the active image. */
 export type NormalizedBBox = [number, number, number, number];
 
 export interface BomItem {
@@ -18,6 +20,7 @@ export interface BomItem {
   qty: number;
   unitCostUsd: number;
   bboxNorm?: NormalizedBBox;
+  boardSide?: BoardSide;
 }
 
 export interface SpecClause {
@@ -25,6 +28,49 @@ export interface SpecClause {
   standard: string;
   title: string;
   requirement: string;
+}
+
+export interface KicadNetTrackStats {
+  minMm: number;
+  maxMm: number;
+  minMil: number;
+  maxMil: number;
+  segments: number;
+}
+
+export interface KicadFootprintRef {
+  ref: string;
+  value?: string;
+  xMm: number;
+  yMm: number;
+  layer: string;
+}
+
+export interface KicadPcbSummary {
+  formatVersion: string;
+  netCount: number;
+  segmentCount: number;
+  viaCount: number;
+  footprintCount: number;
+  minPowerTraceMm: number | null;
+  netTrackWidthsMm: Record<string, KicadNetTrackStats>;
+  footprints: KicadFootprintRef[];
+}
+
+export interface KicadDrcSummary {
+  errors: number;
+  unconnected: number;
+  silkOverlaps: number;
+  benignLibWarnings: number;
+  sampleViolations?: string[];
+}
+
+export interface BoardDimensionsMm {
+  width: number;
+  height: number;
+  areaMm2: number;
+  layers: number;
+  copperOz: number;
 }
 
 export interface BlueprintCase {
@@ -36,6 +82,12 @@ export interface BlueprintCase {
   description: string;
   svgContent?: string;
   imageDataUrl?: string;
+  imagePublicPath?: string;
+  bottomImagePublicPath?: string;
+  isRealHardware?: boolean;
+  boardDimensionsMm?: BoardDimensionsMm;
+  drcSummary?: KicadDrcSummary;
+  kicadSummary?: KicadPcbSummary;
   width: number;
   height: number;
   bomCsv: string;
@@ -86,6 +138,7 @@ export interface AuditFinding {
   drawingCallout: string;
   tileId: string;
   bboxNorm: NormalizedBBox;
+  boardSide?: BoardSide;
   bomLineId?: string;
   specClause: string;
   visualEvidence: string;

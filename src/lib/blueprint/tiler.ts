@@ -1,3 +1,5 @@
+import fs from "node:fs/promises";
+import path from "node:path";
 import sharp from "sharp";
 import type { BlueprintTile, NormalizedBBox, TilerBackend } from "@/lib/types";
 import { parseDataUrl } from "@/lib/utils";
@@ -39,7 +41,6 @@ async function computeEdgeDensityScore(tileBuffer: Buffer): Promise<number> {
     }
   }
   const meanGrad = count > 0 ? edgeSum / count : 0;
-  // Normalize into 0..100 engineering complexity score
   return Math.min(100, Math.round(meanGrad * 3.8));
 }
 
@@ -101,15 +102,35 @@ async function tryRemoteNebiusGpuWorker(
   }
 }
 
+async function readSafePublicBoard(publicPath: string): Promise<Buffer> {
+  const normalized = publicPath.replace(/\\/g, "/").replace(/^\/+/, "");
+  if (!normalized.startsWith("boards/") || normalized.includes("..")) {
+    throw new Error(`Invalid board asset path: ${publicPath}`);
+  }
+  const fullPath = path.resolve(process.cwd(), "public", normalized);
+  const boardsRoot = path.resolve(process.cwd(), "public", "boards");
+  if (!fullPath.startsWith(boardsRoot)) {
+    throw new Error(`Access outside public/boards is forbidden.`);
+  }
+  return fs.readFile(fullPath);
+}
+
 export async function generateBlueprintTiles(input: {
   svgContent?: string;
   imageDataUrl?: string;
+  imagePublicPath?: string;
   preferRemoteWorker?: boolean;
 }): Promise<TilingResult> {
   const t0 = performance.now();
 
   let rawBuffer: Buffer;
-  if (input.svgContent) {
+  if (input.imagePublicPath) {
+    const fileBuf = await readSafePublicBoard(input.imagePublicPath);
+    rawBuffer = await sharp(fileBuf)
+      .resize(1600, 1200, { fit: "inside", withoutEnlargement: true })
+      .png({ compressionLevel: 6 })
+      .toBuffer();
+  } else if (input.svgContent) {
     rawBuffer = await sharp(Buffer.from(input.svgContent, "utf-8"), { density: 96 })
       .resize(1600, 1000, { fit: "contain", background: { r: 9, g: 17, b: 30, alpha: 1 } })
       .png({ compressionLevel: 6 })
@@ -121,7 +142,7 @@ export async function generateBlueprintTiles(input: {
       .png({ compressionLevel: 6 })
       .toBuffer();
   } else {
-    throw new Error("Either svgContent or imageDataUrl is required to generate blueprint tiles.");
+    throw new Error("Provide svgContent, imagePublicPath, or imageDataUrl to generate tiles.");
   }
 
   const workerUrl = process.env.NEBIUS_GPU_WORKER_URL?.trim();

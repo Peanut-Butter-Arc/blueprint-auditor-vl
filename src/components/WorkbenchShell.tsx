@@ -8,6 +8,7 @@ import type {
   AuditSummary,
   BlueprintCase,
   BlueprintTile,
+  BoardSide,
   CascadeStageId,
   NormalizedBBox,
   StageTelemetry,
@@ -19,6 +20,7 @@ import { HeaderBar, type WorkbenchTab } from "./HeaderBar";
 import { BlueprintCanvas } from "./BlueprintCanvas";
 import { CascadeInspector } from "./CascadeInspector";
 import { BomSpecDrawer } from "./BomSpecDrawer";
+import { RevisionDiffView } from "./RevisionDiffView";
 import { TileInspectorView } from "./TileInspectorView";
 import { BenchmarkLabView } from "./BenchmarkLabView";
 import { NebiusArchitectureView } from "./NebiusArchitectureView";
@@ -81,12 +83,17 @@ export function WorkbenchShell({ initialBlueprints, initialStatus }: WorkbenchSh
   const [selectedBlueprintId, setSelectedBlueprintId] = useState<string>(
     initialBlueprints[0]?.id || ""
   );
+  const [boardSide, setBoardSide] = useState<BoardSide>("top");
   const [mode, setMode] = useState<AuditMode>(
     initialStatus.nebiusConfigured ? "live" : "demo"
   );
   const [status] = useState<SystemStatus>(initialStatus);
-  const [activeTab, setActiveTab] = useState<WorkbenchTab>("workbench");
+  const [activeTab, setActiveTab] = useState<WorkbenchTab>("audit");
   const [uploadOpen, setUploadOpen] = useState(false);
+
+  const customRawFilesRef = useRef<
+    Record<string, { kicadPcbText?: string; drcJsonText?: string }>
+  >({});
 
   const [tiles, setTiles] = useState<BlueprintTile[]>([]);
   const [overviewDataUrl, setOverviewDataUrl] = useState<string | null>(null);
@@ -108,7 +115,6 @@ export function WorkbenchShell({ initialBlueprints, initialStatus }: WorkbenchSh
   const [isAuditing, setIsAuditing] = useState(false);
 
   const abortRef = useRef<AbortController | null>(null);
-
   const activeBlueprint =
     blueprints.find((b) => b.id === selectedBlueprintId) ?? blueprints[0];
 
@@ -128,6 +134,7 @@ export function WorkbenchShell({ initialBlueprints, initialStatus }: WorkbenchSh
       if (abortRef.current) abortRef.current.abort();
       setIsAuditing(false);
       setSelectedBlueprintId(id);
+      setBoardSide("top");
       setTiles([]);
       setOverviewDataUrl(null);
       setTilerBackend(null);
@@ -135,6 +142,17 @@ export function WorkbenchShell({ initialBlueprints, initialStatus }: WorkbenchSh
       resetAuditState();
     },
     [resetAuditState]
+  );
+
+  const handleSelectFinding = useCallback(
+    (id: string) => {
+      setSelectedFindingId(id);
+      const found = findings.find((f) => f.id === id);
+      if (found?.boardSide) {
+        setBoardSide(found.boardSide);
+      }
+    },
+    [findings]
   );
 
   const handleStopAudit = () => {
@@ -159,7 +177,7 @@ export function WorkbenchShell({ initialBlueprints, initialStatus }: WorkbenchSh
                 imageDataUrl: activeBlueprint.imageDataUrl,
                 svgContent: activeBlueprint.svgContent,
               }
-            : { blueprintId: activeBlueprint.id }
+            : { blueprintId: activeBlueprint.id, side: boardSide }
         ),
       });
       if (!res.ok) throw new Error("Failed to generate tiles");
@@ -174,7 +192,7 @@ export function WorkbenchShell({ initialBlueprints, initialStatus }: WorkbenchSh
     } finally {
       setIsTiling(false);
     }
-  }, [activeBlueprint]);
+  }, [activeBlueprint, boardSide]);
 
   const handleRunAudit = async () => {
     if (!activeBlueprint) return;
@@ -183,11 +201,13 @@ export function WorkbenchShell({ initialBlueprints, initialStatus }: WorkbenchSh
     abortRef.current = controller;
 
     resetAuditState();
-    setActiveTab("workbench");
+    setBoardSide("top");
+    setActiveTab("audit");
     setIsAuditing(true);
 
     try {
       const isCustom = activeBlueprint.discipline === "Custom";
+      const rawExtras = customRawFilesRef.current[activeBlueprint.id];
       const res = await fetch("/api/audit/stream", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -203,6 +223,8 @@ export function WorkbenchShell({ initialBlueprints, initialStatus }: WorkbenchSh
                   svgContent: activeBlueprint.svgContent,
                   bomCsv: activeBlueprint.bomCsv,
                   specMarkdown: activeBlueprint.specMarkdown,
+                  kicadPcbText: rawExtras?.kicadPcbText,
+                  drcJsonText: rawExtras?.drcJsonText,
                 },
               }
             : {
@@ -255,7 +277,9 @@ export function WorkbenchShell({ initialBlueprints, initialStatus }: WorkbenchSh
                   status: "running",
                 },
               }));
-              setThinkingLog((prev) => `${prev}${prev ? "\n" : ""}[${evt.stage.toUpperCase()}] ${evt.purpose}...\n`);
+              setThinkingLog(
+                (prev) => `${prev}${prev ? "\n" : ""}[${evt.stage.toUpperCase()}] ${evt.purpose}...\n`
+              );
               break;
             case "thinking_delta":
               setThinkingLog((prev) => prev + evt.text);
@@ -264,10 +288,7 @@ export function WorkbenchShell({ initialBlueprints, initialStatus }: WorkbenchSh
               setToolRecords((prev) => [...prev, evt.record]);
               break;
             case "finding":
-              setFindings((prev) => {
-                const next = [...prev, evt.finding];
-                return next;
-              });
+              setFindings((prev) => [...prev, evt.finding]);
               setSelectedFindingId((prev) => prev ?? evt.finding.id);
               break;
             case "stage_complete":
@@ -296,10 +317,16 @@ export function WorkbenchShell({ initialBlueprints, initialStatus }: WorkbenchSh
     }
   };
 
-  const handleCustomBlueprintAdded = (bp: BlueprintCase) => {
+  const handleCustomBlueprintAdded = (
+    bp: BlueprintCase,
+    rawFiles?: { kicadPcbText?: string; drcJsonText?: string }
+  ) => {
+    if (rawFiles) {
+      customRawFilesRef.current[bp.id] = rawFiles;
+    }
     setBlueprints((prev) => [bp, ...prev]);
     handleSelectBlueprint(bp.id);
-    setActiveTab("workbench");
+    setActiveTab("audit");
   };
 
   return (
@@ -324,18 +351,21 @@ export function WorkbenchShell({ initialBlueprints, initialStatus }: WorkbenchSh
         }}
       />
 
-      <main className="mx-auto w-full max-w-[1600px] flex-1 p-4 lg:p-5">
-        {activeTab === "workbench" && (
-          <div className="space-y-4">
+      <main className="mx-auto w-full max-w-[1600px] flex-1 p-4 lg:p-6">
+        {activeTab === "audit" && (
+          <div role="tabpanel" aria-labelledby="tab-audit" className="space-y-4">
             <div className="grid gap-4 lg:grid-cols-12">
               <div className="lg:col-span-8">
                 <BlueprintCanvas
                   blueprint={activeBlueprint}
+                  boardSide={boardSide}
+                  onChangeSide={setBoardSide}
                   tiles={tiles}
                   findings={findings}
                   selectedFindingId={selectedFindingId}
                   highlightedBBox={highlightedBBox}
-                  onSelectFinding={(id) => setSelectedFindingId(id)}
+                  onSelectFinding={handleSelectFinding}
+                  summary={summary}
                   isAuditing={isAuditing}
                 />
               </div>
@@ -347,7 +377,7 @@ export function WorkbenchShell({ initialBlueprints, initialStatus }: WorkbenchSh
                   toolRecords={toolRecords}
                   findings={findings}
                   selectedFindingId={selectedFindingId}
-                  onSelectFinding={(id) => setSelectedFindingId(id)}
+                  onSelectFinding={handleSelectFinding}
                   summary={summary}
                   errorMsg={errorMsg}
                   blueprintCode={activeBlueprint.code}
@@ -358,43 +388,60 @@ export function WorkbenchShell({ initialBlueprints, initialStatus }: WorkbenchSh
             <BomSpecDrawer
               blueprint={activeBlueprint}
               findings={findings}
-              onHighlightBBox={setHighlightedBBox}
-              onSelectFinding={(id) => setSelectedFindingId(id)}
+              onHighlightBBox={(bbox, side) => {
+                setHighlightedBBox(bbox);
+                if (side) setBoardSide(side);
+              }}
+              onSelectFinding={handleSelectFinding}
+            />
+          </div>
+        )}
+
+        {activeTab === "diff" && (
+          <div role="tabpanel" aria-labelledby="tab-diff">
+            <RevisionDiffView
+              onOpenBoardAudit={(id) => {
+                handleSelectBlueprint(id);
+                setActiveTab("audit");
+              }}
             />
           </div>
         )}
 
         {activeTab === "tiles" && (
-          <TileInspectorView
-            blueprintCode={activeBlueprint.code}
-            tiles={tiles}
-            overviewDataUrl={overviewDataUrl}
-            findings={findings}
-            backend={tilerBackend}
-            gpuWorkerDevice={gpuWorkerDevice}
-            tilingMs={tilingMs}
-            isLoading={isTiling}
-            onGenerateTiles={() => void handleGenerateTiles()}
-            onSelectFinding={(id) => {
-              setSelectedFindingId(id);
-              setActiveTab("workbench");
-            }}
-          />
+          <div role="tabpanel" aria-labelledby="tab-tiles">
+            <TileInspectorView
+              blueprintCode={activeBlueprint.code}
+              tiles={tiles}
+              overviewDataUrl={overviewDataUrl}
+              findings={findings}
+              backend={tilerBackend}
+              gpuWorkerDevice={gpuWorkerDevice}
+              tilingMs={tilingMs}
+              isLoading={isTiling}
+              onGenerateTiles={() => void handleGenerateTiles()}
+              onSelectFinding={(id) => {
+                handleSelectFinding(id);
+                setActiveTab("audit");
+              }}
+            />
+          </div>
         )}
 
-        {activeTab === "benchmarks" && <BenchmarkLabView />}
-
-        {activeTab === "architecture" && <NebiusArchitectureView status={status} />}
+        {activeTab === "system" && (
+          <div role="tabpanel" aria-labelledby="tab-system" className="space-y-6">
+            <BenchmarkLabView />
+            <NebiusArchitectureView status={status} />
+          </div>
+        )}
       </main>
 
-      <footer className="border-t border-[#162035] bg-[#080D18] px-5 py-2.5 font-mono text-[10px] text-slate-500">
+      <footer className="border-t border-[#162035] bg-[#080D18] px-5 py-3 font-mono text-[11px] text-slate-400">
         <div className="mx-auto flex max-w-[1600px] flex-wrap items-center justify-between gap-2">
           <span>
-            BlueprintAuditor VL (MIT License) · Nebius AI Builder Hackathon — Best Use of NVIDIA
+            BlueprintAuditor VL (MIT) · Real KiCad PCBs (Sumo V1 &amp; V2) · Nebius AI Builder Hackathon
           </span>
-          <span>
-            Direct endpoint: {status.baseUrl} · Zero third-party routers
-          </span>
+          <span>Direct Token Factory: {status.baseUrl}</span>
         </div>
       </footer>
 

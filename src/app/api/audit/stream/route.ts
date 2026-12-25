@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 import { z } from "zod";
 import type { AuditStreamEvent, BlueprintCase } from "@/lib/types";
+import { parseKicadDrcJson, parseKicadPcb } from "@/lib/blueprint/kicadParser";
 import { getBlueprintSampleById } from "@/lib/blueprint/samples";
 import { runDemoReplayCascade, runLiveNemotronCascade } from "@/lib/nebius/cascade";
 import { parseSimpleBomCsv } from "@/lib/utils";
@@ -20,6 +21,8 @@ const AuditRequestSchema = z.object({
       svgContent: z.string().optional(),
       bomCsv: z.string().default(""),
       specMarkdown: z.string().default(""),
+      kicadPcbText: z.string().optional(),
+      drcJsonText: z.string().optional(),
     })
     .optional(),
 });
@@ -53,6 +56,18 @@ export async function POST(req: NextRequest) {
       svgContent: payload.customBlueprint.svgContent,
       width: 1600,
       height: 1000,
+      kicadSummary: payload.customBlueprint.kicadPcbText
+        ? parseKicadPcb(payload.customBlueprint.kicadPcbText)
+        : undefined,
+      drcSummary: payload.customBlueprint.drcJsonText
+        ? (() => {
+            try {
+              return parseKicadDrcJson(payload.customBlueprint.drcJsonText);
+            } catch {
+              return undefined;
+            }
+          })()
+        : undefined,
       bomCsv: payload.customBlueprint.bomCsv,
       bomItems,
       specMarkdown: payload.customBlueprint.specMarkdown,

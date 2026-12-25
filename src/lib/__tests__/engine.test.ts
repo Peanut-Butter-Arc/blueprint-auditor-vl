@@ -2,7 +2,8 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
 import { executeEngineeringTool } from "@/lib/engineering/tools";
-import { BLUEPRINT_SAMPLES } from "@/lib/blueprint/samples";
+import { BLUEPRINT_SAMPLES, getBlueprintSampleById } from "@/lib/blueprint/samples";
+import { parseKicadDrcJson, parseKicadPcb } from "@/lib/blueprint/kicadParser";
 import { generateBlueprintTiles } from "@/lib/blueprint/tiler";
 import { runDemoReplayCascade, runLiveNemotronCascade } from "@/lib/nebius/cascade";
 
@@ -105,11 +106,72 @@ describe("Deterministic engineering calculator tools", () => {
   });
 });
 
+describe("Native KiCad 8/10 PCB & DRC parser", () => {
+  it("parses KiCad 8 single-line integer nets and detects power trace widths", () => {
+    const sample = `(kicad_pcb (version 20240108)
+      (net 1 "BAT+")
+      (net 2 "GND")
+      (segment (start 0 0) (end 10 0) (width 1.5) (layer "F.Cu") (net 1))
+      (segment (start 10 0) (end 20 0) (width 0.3) (layer "F.Cu") (net 2))
+      (via (at 10 0) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu") (net 1))
+    )`;
+    const parsed = parseKicadPcb(sample);
+    assert.equal(parsed.segmentCount, 2);
+    assert.equal(parsed.viaCount, 1);
+    assert.equal(parsed.netTrackWidthsMm["BAT+"].minMm, 1.5);
+    assert.equal(parsed.minPowerTraceMm, 1.5);
+  });
+
+  it("parses KiCad 10 multi-line string nets and catches narrowed BAT+ traces", () => {
+    const sample = `(kicad_pcb
+      (version 20241229)
+      (segment
+        (start 1.0 2.0)
+        (end 5.0 2.0)
+        (width 0.25)
+        (layer "F.Cu")
+        (net "BAT+")
+        (uuid "abc")
+      )
+      (segment
+        (start 5.0 2.0)
+        (end 9.0 2.0)
+        (width 0.5)
+        (layer "B.Cu")
+        (net "BAT+")
+        (uuid "def")
+      )
+    )`;
+    const parsed = parseKicadPcb(sample);
+    assert.equal(parsed.segmentCount, 2);
+    assert.equal(parsed.netTrackWidthsMm["BAT+"].minMm, 0.25);
+    assert.equal(parsed.netTrackWidthsMm["BAT+"].maxMm, 0.5);
+    assert.equal(parsed.minPowerTraceMm, 0.25);
+  });
+
+  it("summarizes KiCad DRC JSON separating silkscreen overlaps from benign library warnings", () => {
+    const drc = parseKicadDrcJson(
+      JSON.stringify({
+        violations: [
+          { severity: "warning", type: "silk_overlap", description: "J_M_FR vs J_M_RR" },
+          { severity: "warning", type: "lib_footprint_mismatch", description: "Custom fp" },
+        ],
+        unconnected_items: [],
+      })
+    );
+    assert.equal(drc.errors, 0);
+    assert.equal(drc.unconnected, 0);
+    assert.equal(drc.silkOverlaps, 1);
+    assert.equal(drc.benignLibWarnings, 1);
+  });
+});
+
 describe("Multi-scale blueprint tiler", () => {
-  it("generates 6 valid PNG tiles + overview for all 3 built-in SVG blueprints", async () => {
+  it("generates 6 valid PNG tiles + overview for all 5 built-in boards and blueprints", async () => {
     for (const bp of BLUEPRINT_SAMPLES) {
       const result = await generateBlueprintTiles({
         svgContent: bp.svgContent,
+        imagePublicPath: bp.imagePublicPath,
         preferRemoteWorker: false,
       });
       assert.equal(result.tiles.length, 6, `${bp.code} should produce 6 tiles`);
@@ -126,12 +188,33 @@ describe("Multi-scale blueprint tiler", () => {
 });
 
 describe("3-Tier Nemotron cascade runner", () => {
-  it("streams full staged Demo Replay events with real math verification", async () => {
+  it("catches real Sumo V2 Compact IPC-2221 BAT+ and motor trace regressions", async () => {
+    const v2 = getBlueprintSampleById("sumo-v2-compact");
+    assert.ok(v2, "sumo-v2-compact sample must exist");
+    const findings = [];
+    let toolResults = 0;
+
+    for await (const evt of runDemoReplayCascade(v2, { fast: true })) {
+      if (evt.type === "tool_result") toolResults++;
+      if (evt.type === "finding") findings.push(evt.finding);
+    }
+
+    assert.equal(toolResults, 4);
+    assert.equal(findings.length, 4);
+    assert.equal(findings[0].severity, "CRITICAL");
+    assert.equal(findings[1].severity, "CRITICAL");
+    assert.equal(findings[2].boardSide, "bottom");
+    assert.equal(findings[3].severity, "VERIFIED");
+  });
+
+  it("streams full staged Demo Replay events with real math verification on E-402", async () => {
+    const e402 = getBlueprintSampleById("e-402-motor-panel");
+    assert.ok(e402, "e-402-motor-panel sample must exist");
     const events: string[] = [];
     let toolResults = 0;
     let findings = 0;
 
-    for await (const evt of runDemoReplayCascade(BLUEPRINT_SAMPLES[0], { fast: true })) {
+    for await (const evt of runDemoReplayCascade(e402, { fast: true })) {
       events.push(evt.type);
       if (evt.type === "tool_result") toolResults++;
       if (evt.type === "finding") findings++;
