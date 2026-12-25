@@ -1,0 +1,67 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  web-app:
+    name: Next.js Web App
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Unit & pipeline tests
+        run: pnpm test
+
+      - name: Production build
+        run: pnpm build
+
+  gpu-worker:
+    name: Nebius GPU Worker Sanity Check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Compile Python worker modules
+        run: python3 -m py_compile gpu-worker/tiler.py gpu-worker/server.py gpu-worker/eval_harness.py
+
+      - name: Verify worker manifest files exist
+        run: |
+          test -s gpu-worker/Dockerfile
+          test -s gpu-worker/requirements.txt
+          test -s gpu-worker/nebius-job.yaml

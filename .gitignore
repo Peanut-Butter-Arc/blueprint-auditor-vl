@@ -1,0 +1,31 @@
+# Dependencies
+/node_modules
+/.pnp
+.pnp.*
+.yarn/*
+
+# Next.js
+/.next/
+/out/
+next-env.d.ts
+
+# Local env files
+.env
+.env*.local
+
+# Testing & builds
+/coverage
+*.tsbuildinfo
+
+# Python GPU worker
+gpu-worker/.venv/
+gpu-worker/__pycache__/
+**/__pycache__/
+*.py[cod]
+*.log
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

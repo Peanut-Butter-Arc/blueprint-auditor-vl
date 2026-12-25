@@ -1,0 +1,59 @@
+@import "tailwindcss";
+
+@theme inline {
+  --font-sans: var(--font-space-grotesk), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, monospace;
+}
+
+:root {
+  color-scheme: dark;
+  --bg-obsidian: #070b14;
+  --bg-panel: #0d1424;
+  --border-subtle: #1e2a42;
+  --nvidia-lime: #76b900;
+  --cad-cyan: #38bdf8;
+}
+
+html,
+body {
+  background-color: var(--bg-obsidian);
+  font-family: var(--font-sans);
+}
+
+.blueprint-dot-bg {
+  background-color: #070b14;
+  background-image:
+    radial-gradient(rgba(56, 189, 248, 0.14) 1px, transparent 1px),
+    linear-gradient(rgba(30, 42, 66, 0.25) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(30, 42, 66, 0.25) 1px, transparent 1px);
+  background-size: 28px 28px, 112px 112px, 112px 112px;
+}
+
+@keyframes bboxPulse {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(244, 63, 94, 0.55), inset 0 0 18px rgba(244, 63, 94, 0.18);
+  }
+  50% {
+    box-shadow: 0 0 0 6px rgba(244, 63, 94, 0), inset 0 0 26px rgba(244, 63, 94, 0.28);
+  }
+}
+
+.bbox-active-critical {
+  animation: bboxPulse 1.8s ease-in-out infinite;
+}
+
+/* Crisp dark scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: #0a101d;
+}
+::-webkit-scrollbar-thumb {
+  background: #253450;
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #364b73;
+}

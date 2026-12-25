@@ -1,0 +1,19 @@
+# Nebius AI Cloud Serverless AI Job manifest for BlueprintAuditor VL
+# Replace <PROJECT_ID> and <REGISTRY_IMAGE> with your Nebius values.
+provider: nebius
+name: blueprint-auditor-eval-job
+parent_id: <PROJECT_ID>
+image: cr.nebius.cloud/<PROJECT_ID>/blueprint-auditor-gpu:latest
+platform: gpu-l40s-a
+preset: 1gpu-8vcpu-32gb
+timeout: 900
+command:
+  - python3
+  - eval_harness.py
+  - --output
+  - /tmp/benchmark_report.json
+env:
+  NEBIUS_BASE_URL: https://api.tokenfactory.nebius.com/v1
+  NEBIUS_MODEL_LIGHTNING: nvidia/Nemotron-3.5-Lightning
+  NEBIUS_MODEL_VL: nvidia/Nemotron-3.5-Super-VL
+  NEBIUS_MODEL_ULTRA: nvidia/Nemotron-3-Ultra-550b-a55b
