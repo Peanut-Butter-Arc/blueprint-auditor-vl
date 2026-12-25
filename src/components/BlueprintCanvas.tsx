@@ -72,11 +72,14 @@ export function BlueprintCanvas({
   const [showFindings, setShowFindings] = useState(true);
   const [exporting, setExporting] = useState(false);
 
-  const hasBothSides = Boolean(blueprint.bottomImagePublicPath);
+  const hasBothSides = Boolean(blueprint.bottomImagePublicPath || blueprint.bottomSvgContent);
 
   const imageSrc = useMemo(() => {
-    if (boardSide === "bottom" && blueprint.bottomImagePublicPath) {
-      return blueprint.bottomImagePublicPath;
+    if (boardSide === "bottom") {
+      if (blueprint.bottomImagePublicPath) return blueprint.bottomImagePublicPath;
+      if (blueprint.bottomSvgContent) {
+        return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(blueprint.bottomSvgContent)}`;
+      }
     }
     if (blueprint.imagePublicPath) return blueprint.imagePublicPath;
     if (blueprint.imageDataUrl) return blueprint.imageDataUrl;
@@ -87,6 +90,7 @@ export function BlueprintCanvas({
   }, [
     boardSide,
     blueprint.bottomImagePublicPath,
+    blueprint.bottomSvgContent,
     blueprint.imagePublicPath,
     blueprint.imageDataUrl,
     blueprint.svgContent,

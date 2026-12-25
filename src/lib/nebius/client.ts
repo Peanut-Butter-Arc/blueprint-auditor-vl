@@ -46,16 +46,17 @@ export function getNebiusConfig() {
   };
 }
 
-export function createNebiusClient(): OpenAI {
+export function createNebiusClient(overrideApiKey?: string): OpenAI {
   const cfg = getNebiusConfig();
-  if (!cfg.nebiusConfigured) {
+  const effectiveKey = overrideApiKey?.trim() || cfg.apiKey;
+  if (!effectiveKey) {
     throw new Error(
-      "NEBIUS_API_KEY is not configured. Add it to .env.local (sign up at https://dev.nebius.com/builders) or switch to Demo Replay Mode."
+      "NEBIUS_API_KEY is not configured. Add it to .env.local (sign up at https://dev.nebius.com/builders), paste a session-only BYOK key, or switch to Demo Replay Mode."
     );
   }
   return new OpenAI({
     baseURL: cfg.baseUrl,
-    apiKey: cfg.apiKey,
+    apiKey: effectiveKey,
   });
 }
 

@@ -149,7 +149,7 @@ export function BenchmarkLabView() {
             ) : (
               <Play className="h-3.5 w-3.5 fill-current" />
             )}
-            Run Benchmark Suite (5 Boards)
+            Run Benchmark Suite (6 Boards)
           </button>
         </div>
       </div>

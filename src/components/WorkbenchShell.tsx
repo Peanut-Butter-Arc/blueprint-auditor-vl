@@ -87,6 +87,8 @@ export function WorkbenchShell({ initialBlueprints, initialStatus }: WorkbenchSh
   const [mode, setMode] = useState<AuditMode>(
     initialStatus.nebiusConfigured ? "live" : "demo"
   );
+  // Session-memory only BYOK Nebius API key (never persisted to storage)
+  const [byokApiKey, setByokApiKey] = useState<string>("");
   const [status] = useState<SystemStatus>(initialStatus);
   const [activeTab, setActiveTab] = useState<WorkbenchTab>("audit");
   const [uploadOpen, setUploadOpen] = useState(false);
@@ -208,9 +210,14 @@ export function WorkbenchShell({ initialBlueprints, initialStatus }: WorkbenchSh
     try {
       const isCustom = activeBlueprint.discipline === "Custom";
       const rawExtras = customRawFilesRef.current[activeBlueprint.id];
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      if (byokApiKey.trim()) {
+        headers["x-nebius-api-key"] = byokApiKey.trim();
+      }
+
       const res = await fetch("/api/audit/stream", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers,
         signal: controller.signal,
         body: JSON.stringify(
           isCustom
@@ -234,9 +241,16 @@ export function WorkbenchShell({ initialBlueprints, initialStatus }: WorkbenchSh
         ),
       });
 
-      if (!res.ok || !res.body) {
+      if (!res.body) {
         const errText = await res.text();
         setErrorMsg(`Audit request failed: ${errText || res.statusText}`);
+        setIsAuditing(false);
+        return;
+      }
+
+      if (!res.ok && !res.headers.get("content-type")?.includes("text/event-stream")) {
+        const errText = await res.text();
+        setErrorMsg(`Audit request failed (${res.status}): ${errText || res.statusText}`);
         setIsAuditing(false);
         return;
       }
@@ -338,6 +352,8 @@ export function WorkbenchShell({ initialBlueprints, initialStatus }: WorkbenchSh
         onOpenUpload={() => setUploadOpen(true)}
         mode={mode}
         onChangeMode={setMode}
+        byokApiKey={byokApiKey}
+        onChangeByokApiKey={setByokApiKey}
         status={status}
         isAuditing={isAuditing}
         onRunAudit={handleRunAudit}
@@ -439,7 +455,7 @@ export function WorkbenchShell({ initialBlueprints, initialStatus }: WorkbenchSh
       <footer className="border-t border-[#162035] bg-[#080D18] px-5 py-3 font-mono text-[11px] text-slate-400">
         <div className="mx-auto flex max-w-[1600px] flex-wrap items-center justify-between gap-2">
           <span>
-            BlueprintAuditor VL (MIT) · Real KiCad PCBs (Sumo V1 &amp; V2) · Nebius AI Builder Hackathon
+            BlueprintAuditor VL (MIT) · Real KiCad PCBs (Sumo V1 → V2 → V2.1 Fixed) · Nebius AI Builder Hackathon
           </span>
           <span>Direct Token Factory: {status.baseUrl}</span>
         </div>

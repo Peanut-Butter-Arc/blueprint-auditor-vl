@@ -4,8 +4,11 @@ import assert from "node:assert/strict";
 import { executeEngineeringTool } from "@/lib/engineering/tools";
 import { BLUEPRINT_SAMPLES, getBlueprintSampleById } from "@/lib/blueprint/samples";
 import { parseKicadDrcJson, parseKicadPcb } from "@/lib/blueprint/kicadParser";
+import { renderKicadPcbToSvg } from "@/lib/blueprint/kicadRenderer";
 import { generateBlueprintTiles } from "@/lib/blueprint/tiler";
 import { runDemoReplayCascade, runLiveNemotronCascade } from "@/lib/nebius/cascade";
+import { checkRateLimit, resetRateLimitStoreForTests } from "@/lib/security/rateLimit";
+import { buildKicadNetclassPatchJson } from "@/components/FindingWhatIfCard";
 
 describe("Deterministic engineering calculator tools", () => {
   it("flags 14 AWG copper feeder on 15HP 480V 3-phase motor (NEC 430.22 / 310.16)", () => {
@@ -167,7 +170,8 @@ describe("Native KiCad 8/10 PCB & DRC parser", () => {
 });
 
 describe("Multi-scale blueprint tiler", () => {
-  it("generates 6 valid PNG tiles + overview for all 5 built-in boards and blueprints", async () => {
+  it("generates 6 valid PNG tiles + overview for all 6 built-in boards and blueprints", async () => {
+    assert.equal(BLUEPRINT_SAMPLES.length, 6);
     for (const bp of BLUEPRINT_SAMPLES) {
       const result = await generateBlueprintTiles({
         svgContent: bp.svgContent,
@@ -205,6 +209,112 @@ describe("3-Tier Nemotron cascade runner", () => {
     assert.equal(findings[1].severity, "CRITICAL");
     assert.equal(findings[2].boardSide, "bottom");
     assert.equal(findings[3].severity, "VERIFIED");
+  });
+
+  it("approves SUMO-V2.1-FIXED at 100/100 with all 4 checks VERIFIED", async () => {
+    const v21 = getBlueprintSampleById("sumo-v2-1-fixed");
+    assert.ok(v21, "sumo-v2-1-fixed sample must exist");
+    const findings = [];
+    let summary = null;
+
+    for await (const evt of runDemoReplayCascade(v21, { fast: true })) {
+      if (evt.type === "finding") findings.push(evt.finding);
+      if (evt.type === "audit_complete") summary = evt.summary;
+    }
+
+    assert.equal(findings.length, 4);
+    assert.ok(findings.every((f) => f.severity === "VERIFIED"));
+    assert.equal(summary?.disposition, "APPROVED");
+    assert.equal(summary?.complianceScore, 100);
+  });
+
+  it("renders standalone .kicad_pcb to SVG and runs instant deterministic audit in Demo mode (zero PNG)", async () => {
+    const kicadSample = `(kicad_pcb (version 20240108)
+      (net 0 "")
+      (net 1 "BAT+")
+      (net 2 "M_FL1")
+      (net 3 "VBAT_ADC")
+      (gr_rect (start 0 0) (end 80 40) (stroke (width 0.1)) (layer "Edge.Cuts"))
+      (footprint "Custom:J_BAT" (layer "F.Cu") (at 10 20 0)
+        (property "Reference" "J_BAT")
+        (pad "1" thru_hole circle (at 0 0) (size 2.5 2.5) (drill 1.2) (layers "*.Cu" "*.Mask") (net 1 "BAT+"))
+      )
+      (segment (start 10 20) (end 40 20) (width 0.25) (layer "F.Cu") (net 1))
+      (segment (start 40 20) (end 70 20) (width 1.2) (layer "B.Cu") (net 2))
+      (segment (start 15 10) (end 30 10) (width 0.2) (layer "B.Cu") (net 3))
+      (via (at 40 20) (size 0.8) (drill 0.4) (layers "F.Cu" "B.Cu") (net 2))
+    )`;
+
+    const rendered = renderKicadPcbToSvg(kicadSample, "DROP-TEST");
+    assert.ok(rendered.svgContent.includes("<svg"));
+    assert.ok(rendered.bottomSvgContent.includes("<svg"));
+    assert.equal(rendered.boardDimensionsMm.width, 80);
+    assert.equal(rendered.boardDimensionsMm.height, 40);
+    assert.ok(rendered.narrowestNetBBoxesNorm["BAT+"]);
+
+    const customBp = {
+      id: "custom-drop-test",
+      code: "DROP-TEST",
+      title: "Standalone KiCad Drop",
+      discipline: "Custom" as const,
+      revision: "Custom",
+      description: "Test",
+      svgContent: rendered.svgContent,
+      width: rendered.width,
+      height: rendered.height,
+      bomCsv: "",
+      bomItems: [],
+      specMarkdown: "",
+      specClauses: [],
+    };
+
+    const findings = [];
+    let summary = null;
+    for await (const evt of runDemoReplayCascade(customBp, {
+      fast: true,
+      kicadPcbText: kicadSample,
+    })) {
+      if (evt.type === "finding") findings.push(evt.finding);
+      if (evt.type === "audit_complete") summary = evt.summary;
+    }
+
+    assert.ok(findings.length >= 2);
+    // BAT+ (0.25 mm) should be CRITICAL; M_FL1 (1.2 mm) should be VERIFIED; VBAT_ADC excluded as sense net
+    assert.ok(findings.some((f) => f.drawingCallout.includes("BAT+") && f.severity === "CRITICAL"));
+    assert.ok(findings.some((f) => f.drawingCallout.includes("M_FL1") && f.severity === "VERIFIED"));
+    assert.ok(!findings.some((f) => f.drawingCallout.includes("VBAT_ADC")));
+    assert.equal(summary?.disposition, "REJECT / REVISION REQUIRED");
+  });
+
+  it("generates valid KiCad .kicad_pro netclass patch JSON and enforces IP rate limits", () => {
+    const patch = buildKicadNetclassPatchJson({
+      blueprintCode: "SUMO-V2-COMPACT",
+      netName: "BAT+ / VBAT_RAW",
+      currentA: 3.0,
+      copperOz: 1,
+      tempRiseC: 10,
+      layerType: "external",
+      minWidthMil: 56.1,
+    }) as {
+      net_settings: {
+        classes: Array<{ name: string; track_width: number }>;
+        netclass_assignments: Record<string, string[]>;
+      };
+    };
+
+    assert.equal(patch.net_settings.classes[0].name, "Power_HighCurrent");
+    assert.ok(patch.net_settings.classes[0].track_width >= 1.45);
+    assert.deepEqual(patch.net_settings.netclass_assignments["BAT+"], ["Power_HighCurrent"]);
+
+    resetRateLimitStoreForTests();
+    for (let i = 0; i < 5; i++) {
+      assert.equal(checkRateLimit("203.0.113.10", "live_server", 1000).allowed, true);
+    }
+    const blocked = checkRateLimit("203.0.113.10", "live_server", 1000);
+    assert.equal(blocked.allowed, false);
+    assert.ok(blocked.retryAfterSec > 0);
+    // BYOK bucket stays open independently
+    assert.equal(checkRateLimit("203.0.113.10", "live_byok", 1000).allowed, true);
   });
 
   it("streams full staged Demo Replay events with real math verification on E-402", async () => {

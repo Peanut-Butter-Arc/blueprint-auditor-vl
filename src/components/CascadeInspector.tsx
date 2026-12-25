@@ -22,6 +22,7 @@ import type {
   ToolCallRecord,
 } from "@/lib/types";
 import { cn, formatMs, formatUsd } from "@/lib/utils";
+import { FindingWhatIfCard } from "./FindingWhatIfCard";
 
 interface CascadeInspectorProps {
   stages: Record<CascadeStageId, StageTelemetry>;
@@ -294,61 +295,99 @@ export function CascadeInspector({
             ) : (
               filteredFindings.map((f) => {
                 const selected = f.id === selectedFindingId;
+                const ampacityTool = toolRecords.find(
+                  (tr) =>
+                    tr.toolName === "verify_pcb_trace_ampacity" &&
+                    f.toolCallIds.includes(tr.id)
+                );
+                const whatIfNet =
+                  ampacityTool && typeof ampacityTool.args.netName === "string"
+                    ? ampacityTool.args.netName
+                    : null;
+                const whatIfCurrent =
+                  ampacityTool ? Number(ampacityTool.args.currentA) : NaN;
+                const whatIfWidthMil =
+                  ampacityTool ? Number(ampacityTool.args.traceWidthMil) : NaN;
+                const showWhatIf =
+                  Boolean(whatIfNet) &&
+                  Number.isFinite(whatIfCurrent) &&
+                  whatIfCurrent > 0 &&
+                  Number.isFinite(whatIfWidthMil) &&
+                  whatIfWidthMil > 0;
+
                 return (
-                  <button
+                  <div
                     key={f.id}
-                    type="button"
-                    onClick={() => onSelectFinding(f.id)}
                     className={cn(
-                      "block w-full rounded-xl border p-3 text-left transition",
+                      "rounded-xl border p-3 text-left transition",
                       selected
                         ? "border-[#38BDF8] bg-[#13223E] shadow-[0_0_18px_rgba(56,189,248,0.18)]"
                         : "border-[#1F2E4A] bg-[#0E1729] hover:border-[#324B75]"
                     )}
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        {f.severity === "CRITICAL" && (
-                          <AlertOctagon className="h-3.5 w-3.5 shrink-0 text-rose-400" />
-                        )}
-                        {f.severity === "WARNING" && (
-                          <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-400" />
-                        )}
-                        {f.severity === "VERIFIED" && (
-                          <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
-                        )}
-                        <span className="font-mono text-[11px] font-bold text-white">{f.id}</span>
-                        {f.boardSide && (
-                          <span className="rounded bg-[#1B2B47] px-1.5 py-0.5 font-mono text-[9px] uppercase text-[#7DD3FC]">
-                            {f.boardSide}
+                    <button
+                      type="button"
+                      onClick={() => onSelectFinding(f.id)}
+                      className="block w-full text-left"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {f.severity === "CRITICAL" && (
+                            <AlertOctagon className="h-3.5 w-3.5 shrink-0 text-rose-400" />
+                          )}
+                          {f.severity === "WARNING" && (
+                            <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+                          )}
+                          {f.severity === "VERIFIED" && (
+                            <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                          )}
+                          <span className="font-mono text-[11px] font-bold text-white">{f.id}</span>
+                          {f.boardSide && (
+                            <span className="rounded bg-[#1B2B47] px-1.5 py-0.5 font-mono text-[9px] uppercase text-[#7DD3FC]">
+                              {f.boardSide}
+                            </span>
+                          )}
+                          <span className="rounded bg-[#1B2B47] px-1.5 py-0.5 font-mono text-[9px] text-slate-200">
+                            {f.specClause}
                           </span>
-                        )}
-                        <span className="rounded bg-[#1B2B47] px-1.5 py-0.5 font-mono text-[9px] text-slate-200">
-                          {f.specClause}
+                        </div>
+                        <span
+                          className={cn(
+                            "font-mono text-[10px] font-bold",
+                            f.severity === "CRITICAL"
+                              ? "text-rose-300"
+                              : f.severity === "WARNING"
+                                ? "text-amber-300"
+                                : "text-emerald-300"
+                          )}
+                        >
+                          {f.severity}
                         </span>
                       </div>
-                      <span
-                        className={cn(
-                          "font-mono text-[10px] font-bold",
-                          f.severity === "CRITICAL"
-                            ? "text-rose-300"
-                            : f.severity === "WARNING"
-                              ? "text-amber-300"
-                              : "text-emerald-300"
-                        )}
-                      >
-                        {f.severity}
-                      </span>
-                    </div>
 
-                    <div className="mt-1.5 text-xs font-semibold text-white">{f.title}</div>
-                    <div className="mt-2 rounded-lg border border-[#1B2A44] bg-[#080E1A] p-2 font-mono text-[11px] leading-relaxed text-slate-200">
-                      {f.calculationProof}
-                    </div>
-                    <p className="mt-1.5 text-[11px] leading-relaxed text-slate-300">
-                      <strong className="text-white">Fix:</strong> {f.recommendedAction}
-                    </p>
-                  </button>
+                      <div className="mt-1.5 text-xs font-semibold text-white">{f.title}</div>
+                      <div className="mt-2 rounded-lg border border-[#1B2A44] bg-[#080E1A] p-2 font-mono text-[11px] leading-relaxed text-slate-200">
+                        {f.calculationProof}
+                      </div>
+                      <p className="mt-1.5 text-[11px] leading-relaxed text-slate-300">
+                        <strong className="text-white">Fix:</strong> {f.recommendedAction}
+                      </p>
+                    </button>
+
+                    {showWhatIf && whatIfNet && (
+                      <FindingWhatIfCard
+                        blueprintCode={blueprintCode}
+                        netName={whatIfNet}
+                        currentA={whatIfCurrent}
+                        traceWidthMil={whatIfWidthMil}
+                        initialCopperOz={Number(ampacityTool?.args.copperOz) || 1}
+                        initialTempRiseC={Number(ampacityTool?.args.tempRiseC) || 10}
+                        layerType={
+                          ampacityTool?.args.layerType === "internal" ? "internal" : "external"
+                        }
+                      />
+                    )}
+                  </div>
                 );
               })
             )}

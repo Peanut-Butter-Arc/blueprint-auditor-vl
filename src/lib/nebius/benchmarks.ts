@@ -69,6 +69,6 @@ export async function runReproducibleBenchmarkSuite() {
     rows: BASELINE_BENCHMARK_ROWS,
     perBlueprint,
     methodology:
-      "Evaluates all 5 boards/blueprints (SUMO-V2-COMPACT, SUMO-4WD-V1, E-402 Rev C, PCB-NV-209 Rev B, A-108 Rev D) with real multi-scale 3×2 overlapping Sharp/GPU tiling and deterministic physics/code calculator verification.",
+      "Evaluates all 6 boards/blueprints (SUMO-V2-COMPACT, SUMO-V2.1-FIXED, SUMO-4WD-V1, E-402 Rev C, PCB-NV-209 Rev B, A-108 Rev D) with real multi-scale 3×2 overlapping Sharp/GPU tiling and deterministic physics/code calculator verification.",
   };
 }

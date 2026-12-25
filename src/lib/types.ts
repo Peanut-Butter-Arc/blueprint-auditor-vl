@@ -81,6 +81,7 @@ export interface BlueprintCase {
   revision: string;
   description: string;
   svgContent?: string;
+  bottomSvgContent?: string;
   imageDataUrl?: string;
   imagePublicPath?: string;
   bottomImagePublicPath?: string;

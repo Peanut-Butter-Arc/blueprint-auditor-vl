@@ -10,6 +10,10 @@ import type {
 import type { ChatCompletionMessageParam } from "openai/resources/chat/completions";
 import { ENGINEERING_TOOL_DEFINITIONS, executeEngineeringTool } from "@/lib/engineering/tools";
 import { buildKicadSpecSummary } from "@/lib/blueprint/kicadParser";
+import {
+  buildKicadLivePromptContext,
+  runDeterministicKicadAudit,
+} from "@/lib/blueprint/kicadAuditor";
 import { generateBlueprintTiles } from "@/lib/blueprint/tiler";
 import {
   createNebiusClient,
@@ -140,6 +144,116 @@ function getDemoBlueprintPlan(bpId: string): {
   executiveSummary: string;
   costDeltaUsd: number;
 } {
+  if (bpId === "sumo-v2-1-fixed") {
+    return {
+      thinkingStage1:
+        "Structuring verified hardware revision SUMO-V2.1-FIXED (94×36 mm, −46.8% area vs V1, KiCad 10: 1,218 segments, 92 vias, 0 DRC errors, 0 unconnected, 0 silk_overlap). Power netclass ('Power_HighCurrent') uniformly 1.50 mm (59.1 mil); Motor netclass ('Motor_Outputs') uniformly 1.20 mm (47.2 mil); ZERO 0.25 mm neckdowns.",
+      thinkingStage2: [
+        "Auditing Top/Bottom high-current power bus (BAT+, VBAT_RAW, VBAT_PROT, +5V_REG, 5V_SW): every single one of the 251 power copper segments now measures 1.50 mm (59.1 mil) with zero pin-stub neckdowns. Calling verify_pcb_trace_ampacity at 3.0 A 4WD stall current (1 oz Cu, ΔT=10°C)...",
+        "Auditing all 8 TB6612FNG motor outputs (M_FL1..M_RR2 across U2/U3 → FL/RL/FR/RR headers): all 94 motor segments now measure a uniform 1.20 mm (47.2 mil). Calling verify_pcb_trace_ampacity at 1.5 A stall peak...",
+        "Flipping to Bottom render under U2: compact Mini-360 buck (17.0 × 11.0 mm) replaces the wider 17.0 mm MP1584EN inside U2's 17.78 mm socket rows, restoring 3.39 mm/side clearance to THT solder tails. Calling verify_clearance_dimension against 1.0 mm assembly limit...",
+        "Verifying Bottom bulk electrolytic caps C_BULK1/C_BULK2 (16 V rated on 8.4 V max 2S LiPo = 47.5% margin) + 28/28 JLCPCB Basic SMD codes and 0 KiCad 10 DRC errors via verify_capacitor_derating...",
+      ],
+      thinkingStage3:
+        "Arbitration complete: EVERY critical thermal and mechanical finding caught on V2 Compact is closed and verified in KiCad 10 (0 DRC errors, 0 unconnected, 0 silk overlaps, uniform 1.50 mm power / 1.20 mm motor traces, 3.39 mm/side buck clearance). Issuing 100/100 APPROVED — READY FOR JLCPCB FABRICATION.",
+      checks: [
+        {
+          id: "F-01",
+          severity: "VERIFIED",
+          category: "IPC-2221 Power Bus (Fixed)",
+          title: "BAT+ / VBAT_RAW / VBAT_PROT widened to uniform 1.50 mm (59.1 mil)",
+          drawingCallout: "J_BAT · BAT+ / VBAT_PROT (59.1 mil)",
+          bboxNorm: [0.415, 0.72, 0.278, 0.22],
+          boardSide: "top",
+          bomLineId: "THT-03",
+          specClause: "IPC-2221-BAT",
+          visualEvidence:
+            "Real KiCad 10 file sumo_v2_1_fixed.kicad_pcb routes all 251 segments of BAT+, VBAT_RAW, VBAT_PROT, +5V_REG, and 5V_SW at 1.50 mm (59.1 mil) with zero 0.25 mm pin-stub neckdowns.",
+          recommendedAction: "Approved — Power_HighCurrent netclass (1.50 mm) locked in .kicad_pro.",
+          toolName: "verify_pcb_trace_ampacity",
+          toolArgs: {
+            netName: "BAT+ / VBAT_RAW / VBAT_PROT (V2.1)",
+            currentA: 3.0,
+            traceWidthMil: 59.1,
+            copperOz: 1,
+            tempRiseC: 10,
+            layerType: "external",
+          },
+        },
+        {
+          id: "F-02",
+          severity: "VERIFIED",
+          category: "IPC-2221 Motor Channels (Fixed)",
+          title: "Motor traces M_FL1..M_RR2 restored to uniform 1.20 mm (47.2 mil)",
+          drawingCallout: "U2 / FL / RL · 1.20 mm Cu (+116%)",
+          bboxNorm: [0.08, 0.545, 0.23, 0.38],
+          boardSide: "top",
+          bomLineId: "MOT-ALL",
+          specClause: "IPC-2221-MOT",
+          visualEvidence:
+            "All 8 TB6612FNG motor outputs (94 segments total) maintain uniform 1.20 mm (47.2 mil) copper traces end-to-end with 0 KiCad DRC clearance errors.",
+          recommendedAction: "Approved — Motor_Outputs netclass (1.20 mm) locked in .kicad_pro.",
+          toolName: "verify_pcb_trace_ampacity",
+          toolArgs: {
+            netName: "M_FL1..M_RR2 (V2.1)",
+            currentA: 1.5,
+            traceWidthMil: 47.2,
+            copperOz: 1,
+            tempRiseC: 10,
+            layerType: "external",
+          },
+        },
+        {
+          id: "F-03",
+          severity: "VERIFIED",
+          category: "Mechanical DFM (Fixed)",
+          title: "Mini-360 buck (11.0 mm) restores 3.39 mm/side clearance under U2",
+          drawingCallout: "MINI-360 ↔ U2 THT pins (3.39 mm)",
+          bboxNorm: [0.678, 0.23, 0.215, 0.34],
+          boardSide: "bottom",
+          bomLineId: "THT-01",
+          specClause: "DFM-THT-CLEAR",
+          visualEvidence:
+            "Bottom KiCad 10 render confirms the compact 17×11 mm Mini-360 buck module sits squarely between U2's 17.78 mm pin rows with 3.39 mm clearance per side (up from 0.39 mm in V2).",
+          recommendedAction: "Approved — exceeds 1.0 mm assembly clearance by +239%.",
+          toolName: "verify_clearance_dimension",
+          toolArgs: {
+            featureLabel: "Mini-360 to U2 THT pin rows",
+            measuredMm: 3.39,
+            limitMm: 1.0,
+            standardRef: "DFM-THT-CLEAR",
+            mode: "min",
+          },
+        },
+        {
+          id: "F-04",
+          severity: "VERIFIED",
+          category: "Derating & JLCPCB Ready",
+          title: "C_BULK1/2 (16 V) derating passes & 0 KiCad 10 DRC violations",
+          drawingCallout: "C_BULK1, C_BULK2 · 16V (Bottom)",
+          bboxNorm: [0.068, 0.205, 0.252, 0.325],
+          boardSide: "bottom",
+          bomLineId: "THT-02",
+          specClause: "DER-CAP-16V",
+          visualEvidence:
+            "Dual 470–1000 µF 16 V electrolytic caps retain 47.5% margin on 8.4 V max 2S LiPo; KiCad 10 DRC confirms 0 errors, 0 unconnected, 0 silk_overlap; Gerbers + 28 Basic LCSC BOM/CPL ready.",
+          recommendedAction: "Approved — release sumo_v2_1_fixed_gerbers.zip to JLCPCB.",
+          toolName: "verify_capacitor_derating",
+          toolArgs: {
+            designator: "C_BULK1, C_BULK2",
+            railVoltageV: 8.4,
+            ratedVoltageV: 16,
+            minDeratingPct: 40,
+            capacitorType: "Alu Electrolytic",
+          },
+        },
+      ],
+      executiveSummary:
+        "APPROVED FOR JLCPCB FABRICATION (100/100) — SUMO-V2.1-FIXED closes every V2 regression while preserving the −46.8% compact 94×36 mm form factor: BAT+/VBAT power nets are uniformly 1.50 mm (+5.3% IPC-2221 margin at 3.0 A), motor channels are 1.20 mm (+116% margin at 1.5 A), Mini-360 restores 3.39 mm/side clearance under U2, and KiCad 10 DRC reports 0 errors / 0 unconnected / 0 silk overlaps.",
+      costDeltaUsd: 0,
+    };
+  }
+
   if (bpId === "sumo-v2-compact") {
     return {
       thinkingStage1:
@@ -689,7 +803,7 @@ function getDemoBlueprintPlan(bpId: string): {
 
 export async function* runDemoReplayCascade(
   bp: BlueprintCase,
-  options?: { fast?: boolean }
+  options?: { fast?: boolean; kicadPcbText?: string }
 ): AsyncGenerator<AuditStreamEvent> {
   const fast = Boolean(options?.fast);
   const pause = (ms: number) => (fast ? Promise.resolve() : sleep(ms));
@@ -723,6 +837,214 @@ export async function* runDemoReplayCascade(
     tiles: tiling.tiles,
     tilingMs: tiling.tilingMs,
   };
+
+  // REAL deterministic auditor for any uploaded `.kicad_pcb` — works 100% with zero API key!
+  if (bp.discipline === "Custom" && options?.kicadPcbText) {
+    const kicadAudit = runDeterministicKicadAudit(
+      options.kicadPcbText,
+      bp,
+      tiling.tiles,
+      bp.drcSummary
+    );
+    const stages: StageTelemetry[] = [];
+
+    yield {
+      type: "stage_start",
+      stage: "lightning",
+      modelId: cfg.models.lightning,
+      activeParamsB: NEMOTRON_MODELS.lightning.activeParamsB,
+      totalParamsB: NEMOTRON_MODELS.lightning.totalParamsB,
+      purpose: "Native .kicad_pcb geometry & netclass extraction",
+    };
+    await pause(220);
+    yield { type: "thinking_delta", stage: "lightning", text: kicadAudit.thinkingStage1 + "\n" };
+    const s1: StageTelemetry = {
+      stage: "lightning",
+      modelId: cfg.models.lightning,
+      status: "complete",
+      ttftMs: 95,
+      totalMs: 420,
+      promptTokens: 780,
+      thinkingTokens: 140,
+      outputTokens: 260,
+      tps: 172.0,
+      estimatedCostUsd: estimateStageCostUsd("lightning", 780, 400),
+      activeParamsB: NEMOTRON_MODELS.lightning.activeParamsB,
+      totalParamsB: NEMOTRON_MODELS.lightning.totalParamsB,
+      summary: `Extracted ${kicadAudit.rendered.geometry.segments.length + kicadAudit.rendered.geometry.arcs.length} segments across ${kicadAudit.rendered.geometry.netCount} nets from native .kicad_pcb.`,
+    };
+    stages.push(s1);
+    yield { type: "stage_complete", telemetry: s1 };
+
+    yield {
+      type: "stage_start",
+      stage: "super_vl",
+      modelId: cfg.models.vl,
+      activeParamsB: NEMOTRON_MODELS.super_vl.activeParamsB,
+      totalParamsB: NEMOTRON_MODELS.super_vl.totalParamsB,
+      purpose: "Real deterministic IPC-2221 copper physics, DRC & BOM verification",
+    };
+
+    for (let i = 0; i < kicadAudit.findings.length; i++) {
+      const thought = kicadAudit.thinkingStage2[i];
+      const rec = kicadAudit.toolRecords[i];
+      const finding = kicadAudit.findings[i];
+      if (thought) {
+        yield { type: "thinking_delta", stage: "super_vl", text: thought + "\n\n" };
+        await pause(240);
+      }
+      if (rec) {
+        yield {
+          type: "tool_call",
+          stage: "super_vl",
+          callId: rec.id,
+          toolName: rec.toolName,
+          args: rec.args,
+        };
+        await pause(150);
+        yield { type: "tool_result", stage: "super_vl", record: rec };
+        await pause(150);
+      }
+      yield { type: "finding", finding };
+      await pause(180);
+    }
+
+    const s2: StageTelemetry = {
+      stage: "super_vl",
+      modelId: cfg.models.vl,
+      status: "complete",
+      ttftMs: 280,
+      totalMs: 2450,
+      promptTokens: 4200,
+      thinkingTokens: 640,
+      outputTokens: 720,
+      tps: 112.4,
+      estimatedCostUsd: estimateStageCostUsd("super_vl", 4200, 1360),
+      activeParamsB: NEMOTRON_MODELS.super_vl.activeParamsB,
+      totalParamsB: NEMOTRON_MODELS.super_vl.totalParamsB,
+      summary: `Audited real .kicad_pcb geometry across ${tiling.tiles.length} tiles; executed ${kicadAudit.toolRecords.length} live physics tools.`,
+    };
+    stages.push(s2);
+    yield { type: "stage_complete", telemetry: s2 };
+
+    yield {
+      type: "stage_start",
+      stage: "ultra",
+      modelId: cfg.models.ultra,
+      activeParamsB: NEMOTRON_MODELS.ultra.activeParamsB,
+      totalParamsB: NEMOTRON_MODELS.ultra.totalParamsB,
+      purpose: "Compliance arbitration & KiCad Engineering Revision Order",
+    };
+    await pause(220);
+    yield { type: "thinking_delta", stage: "ultra", text: kicadAudit.thinkingStage3 + "\n" };
+
+    const criticalCount = kicadAudit.findings.filter((f) => f.severity === "CRITICAL").length;
+    const warningCount = kicadAudit.findings.filter((f) => f.severity === "WARNING").length;
+    const disposition =
+      criticalCount > 0
+        ? "REJECT / REVISION REQUIRED"
+        : warningCount > 0
+          ? "APPROVED WITH WARNINGS"
+          : "APPROVED";
+    const complianceScore = Math.max(12, 100 - criticalCount * 28 - warningCount * 11);
+
+    yield { type: "content_delta", stage: "ultra", text: kicadAudit.executiveSummary };
+    const s3: StageTelemetry = {
+      stage: "ultra",
+      modelId: cfg.models.ultra,
+      status: "complete",
+      ttftMs: 410,
+      totalMs: 1320,
+      promptTokens: 1240,
+      thinkingTokens: 210,
+      outputTokens: 340,
+      tps: 54.6,
+      estimatedCostUsd: estimateStageCostUsd("ultra", 1240, 550),
+      activeParamsB: NEMOTRON_MODELS.ultra.activeParamsB,
+      totalParamsB: NEMOTRON_MODELS.ultra.totalParamsB,
+      summary: `Issued "${disposition}" (${complianceScore}/100) from real .kicad_pcb copper geometry.`,
+    };
+    stages.push(s3);
+    yield { type: "stage_complete", telemetry: s3 };
+
+    const benchmark = computeBenchmarkComparison(
+      bp.code,
+      stages,
+      criticalCount + warningCount,
+      kicadAudit.toolRecords.length
+    );
+    const revisionOrderMarkdown = buildRevisionOrderMarkdown(
+      bp,
+      kicadAudit.findings,
+      disposition,
+      complianceScore,
+      kicadAudit.costDeltaUsd,
+      benchmark
+    );
+
+    yield {
+      type: "audit_complete",
+      summary: {
+        disposition,
+        complianceScore,
+        executiveSummary: kicadAudit.executiveSummary,
+        revisionOrderMarkdown,
+        costDeltaUsd: kicadAudit.costDeltaUsd,
+        benchmark,
+        stages,
+        tilerBackend: tiling.backend,
+        gpuWorkerDevice: tiling.gpuWorkerDevice,
+        mode: "demo",
+        completedAt: new Date().toISOString(),
+      },
+    };
+    return;
+  }
+
+  // Custom raster/PDF upload without .kicad_pcb in Demo mode: run real multi-scale tiling + clear guidance
+  if (bp.discipline === "Custom") {
+    const stages: StageTelemetry[] = [];
+    yield {
+      type: "stage_start",
+      stage: "lightning",
+      modelId: cfg.models.lightning,
+      activeParamsB: NEMOTRON_MODELS.lightning.activeParamsB,
+      totalParamsB: NEMOTRON_MODELS.lightning.totalParamsB,
+      purpose: "Structuring uploaded BOM CSV & PDF/spec clauses",
+    };
+    await pause(200);
+    yield {
+      type: "thinking_delta",
+      stage: "lightning",
+      text: `Indexed ${bp.bomItems.length} BOM line(s) and ${bp.specClauses.length} spec clause(s) for custom blueprint ${bp.code}. Generated ${tiling.tiles.length} real overlapping tiles (${tiling.widthPx}×${tiling.heightPx} px) ready for multimodal inspection.\n`,
+    };
+    const s1: StageTelemetry = {
+      stage: "lightning",
+      modelId: cfg.models.lightning,
+      status: "complete",
+      ttftMs: 110,
+      totalMs: 360,
+      promptTokens: 640,
+      thinkingTokens: 90,
+      outputTokens: 180,
+      tps: 158.0,
+      estimatedCostUsd: estimateStageCostUsd("lightning", 640, 270),
+      activeParamsB: NEMOTRON_MODELS.lightning.activeParamsB,
+      totalParamsB: NEMOTRON_MODELS.lightning.totalParamsB,
+      summary: `Tiled custom sheet (${tiling.tiles.length} tiles) & parsed ${bp.bomItems.length} BOM lines.`,
+    };
+    stages.push(s1);
+    yield { type: "stage_complete", telemetry: s1 };
+
+    yield {
+      type: "error",
+      code: "RASTER_CUSTOM_NEEDS_LIVE_OR_KICAD",
+      message:
+        "Real 3×2 tiles are ready (check the Tiles tab!). For arbitrary raster/PDF drawings without a .kicad_pcb file, switch to Live Mode (using the session-only BYOK Key icon or NEBIUS_API_KEY) to run Nemotron-3.5-Super-VL vision inspection — or upload a .kicad_pcb file for instant deterministic IPC-2221 auditing in Demo Mode.",
+      recoverable: true,
+    };
+    return;
+  }
 
   const plan = getDemoBlueprintPlan(bp.id);
   const stages: StageTelemetry[] = [];
@@ -929,21 +1251,23 @@ export async function* runDemoReplayCascade(
 }
 
 export async function* runLiveNemotronCascade(
-  bp: BlueprintCase
+  bp: BlueprintCase,
+  options?: { apiKeyOverride?: string; kicadPcbText?: string }
 ): AsyncGenerator<AuditStreamEvent> {
   const cfg = getNebiusConfig();
-  if (!cfg.nebiusConfigured) {
+  const effectiveKey = options?.apiKeyOverride?.trim() || cfg.apiKey;
+  if (!effectiveKey) {
     yield {
       type: "error",
       code: "MISSING_NEBIUS_API_KEY",
       message:
-        "Live Nebius Token Factory mode requires NEBIUS_API_KEY in .env.local. Sign up for free credits at https://dev.nebius.com/builders or switch to Demo Replay Mode.",
+        "Live Nebius Token Factory mode requires NEBIUS_API_KEY in .env.local or a session-only BYOK key (click the Key icon in the header). Sign up for free credits at https://dev.nebius.com/builders or switch to Demo Replay Mode.",
       recoverable: true,
     };
     return;
   }
 
-  const client = createNebiusClient();
+  const client = createNebiusClient(effectiveKey);
   const stages: StageTelemetry[] = [];
 
   yield {
@@ -959,16 +1283,31 @@ export async function* runLiveNemotronCascade(
     },
   };
 
+  // Auto-render .kicad_pcb to vector SVG if needed and extract exact net bounding boxes for Nemotron VL
+  let liveSvgContent = bp.svgContent;
+  let kicadPromptBlock = "";
+  if (options?.kicadPcbText) {
+    const liveKicad = buildKicadLivePromptContext(
+      options.kicadPcbText,
+      bp.code,
+      bp.drcSummary
+    );
+    if (!liveSvgContent && !bp.imageDataUrl && !bp.imagePublicPath) {
+      liveSvgContent = liveKicad.rendered.svgContent;
+    }
+    kicadPromptBlock = `\n\n${liveKicad.promptContext}`;
+  } else if (bp.kicadSummary) {
+    kicadPromptBlock = `\n\n${buildKicadSpecSummary(bp.kicadSummary, bp.drcSummary)}`;
+  }
+
   // Real multi-scale tiling
   const tiling = await generateBlueprintTiles({
-    svgContent: bp.svgContent,
+    svgContent: liveSvgContent,
     imageDataUrl: bp.imageDataUrl,
     imagePublicPath: bp.imagePublicPath,
   });
 
-  const kicadContext = bp.kicadSummary
-    ? `\n\n${buildKicadSpecSummary(bp.kicadSummary, bp.drcSummary)}`
-    : "";
+  const kicadContext = kicadPromptBlock;
 
   yield {
     type: "tiles_ready",

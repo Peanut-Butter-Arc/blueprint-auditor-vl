@@ -67,15 +67,22 @@ Blueprint (SVG/PNG/JPG) + BOM CSV + Regulatory Clauses
 
 ---
 
-## Included Authentic Blueprint Samples
+## Included Authentic Blueprint & Real KiCad Hardware Samples
 
-| Code | Discipline | Planted Real Engineering Violations |
+| Code | Discipline | Verified Engineering Findings |
 | :--- | :--- | :--- |
+| **`SUMO-4WD-V1`** | Real KiCad PCB | Baseline `86×74 mm` (`6,364 mm²`), `1.50 mm` power & `1.20 mm` motor OK, 3 real `silk_overlap` warnings (`89/100 APPROVED WITH WARNINGS`). |
+| **`SUMO-V2-COMPACT`** | Real KiCad 10 PCB | `94×36 mm` (`−46.8%` area), **0 KiCad DRC errors**, yet BlueprintAuditor VL + IPC-2221 catch 2 CRITICAL thermal regressions (`BAT+` & motor nets narrowed to `0.25 mm`) + `0.39 mm/side` buck clearance (`REJECTED`). |
+| **`SUMO-V2.1-FIXED`** | Real KiCad 10 PCB | **Closed-loop fix**: uniform `1.50 mm` power netclass, `1.20 mm` motor netclass, zero neckdowns, `Mini-360` buck (`3.39 mm/side` clearance), 0 KiCad 10 DRC errors (`100/100 APPROVED` — JLCPCB Gerbers ready). |
 | **`E-402 Rev C`** | Industrial Electrical | `14 AWG` feeder on 15HP 480V motor (NEC 430.22 requires ≥ 26.25 A → `10 AWG`), `38 mm` VFD airflow gap (IEC-61439-4.2 requires `75 mm`), 4 SPDs drawn vs 2 in BOM (`+$370` delta), `6 AWG` ground bus (`VERIFIED`). |
 | **`PCB-NV-209 Rev B`** | Hardware / Robotics PCB | `15 mil / 1 oz Cu` trace carrying 8 A to Jetson Orin header (`IPC-2221` requires `208.6 mil` @ ΔT=10°C — 6.7× overloaded), `25 V` MLCC caps on `24 V` rail (4% vs 50% derating), missing `R14` 120Ω CAN-FD termination resistor, `U2` 3.3V LDO cap (`VERIFIED`). |
 | **`A-108 Rev D`** | Architectural / Safety | `Skid-B2` 3,400 kg on 5.28 m² (`6.31 kN/m²` vs `4.8 kN/m²` mezzanine slab limit), `880 mm` exit corridor (IBC-1005.1 requires `1,118 mm`), outward airlock door colliding with eyewash `EW-01` (ANSI Z358.1 `915 mm`), `FE-01` extinguisher (`VERIFIED`). |
 
-You can also upload **your own PNG/JPG/SVG blueprint + BOM CSV + regulatory spec rules** via the **Upload** modal.
+### Zero-Friction Custom Uploads & Interactive Tools
+- **Drop a standalone `.kicad_pcb` (Zero PNG Required):** Pure-TypeScript S-expression parser + vector SVG renderer displays Top/Bottom copper tracks, pads, vias, and `Edge.Cuts` natively on Vercel and runs instant deterministic IPC-2221 + DRC + BOM auditing even without an API key.
+- **Interactive "What-If" IPC-2221 Simulator + KiCad Netclass Patch Exporter:** Toggle `1 oz Cu ↔ 2 oz Cu` and `ΔT 10 °C ↔ 20 °C` live inside every trace finding card and click **Download KiCad Netclass Patch (.json)** to export exact `.kicad_pro` `net_settings` rules.
+- **Browser Multi-Page PDF Schematic & Datasheet Ingestion:** Powered by `pdfjs-dist` in the browser (zero server binaries) to select and rasterize schematic PDF pages and extract engineering rules from datasheet PDFs.
+- **Public Credit Protection:** Sliding-window per-IP rate limiting on `/api/audit/stream` + session-memory-only **Bring Your Own Nebius Key (BYOK)** so judges can test Live Nebius safely on the public URL.
 
 ---
 

@@ -2,8 +2,10 @@ import { NextRequest } from "next/server";
 import { z } from "zod";
 import type { AuditStreamEvent, BlueprintCase } from "@/lib/types";
 import { parseKicadDrcJson, parseKicadPcb } from "@/lib/blueprint/kicadParser";
+import { renderKicadPcbToSvg } from "@/lib/blueprint/kicadRenderer";
 import { getBlueprintSampleById } from "@/lib/blueprint/samples";
 import { runDemoReplayCascade, runLiveNemotronCascade } from "@/lib/nebius/cascade";
+import { checkRateLimit, extractClientIp } from "@/lib/security/rateLimit";
 import { parseSimpleBomCsv } from "@/lib/utils";
 
 export const runtime = "nodejs";
@@ -42,23 +44,69 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  // Optional session-only BYOK Nebius key (never persisted or logged)
+  const byokKey = req.headers.get("x-nebius-api-key")?.trim() || undefined;
+  const clientIp = extractClientIp(req.headers);
+  const bucket =
+    payload.mode === "live" ? (byokKey ? "live_byok" : "live_server") : "demo";
+  const rl = checkRateLimit(clientIp, bucket);
+
+  if (!rl.allowed) {
+    const errEvent: AuditStreamEvent = {
+      type: "error",
+      code: "RATE_LIMIT_EXCEEDED",
+      message:
+        bucket === "live_server"
+          ? `Hosted Live Nebius quota reached (${rl.limit} audits per 15 min per IP to protect hackathon credits). Retry in ${rl.retryAfterSec}s, paste your own Nebius key in session memory (Key icon in header), or switch to Demo mode.`
+          : `Rate limit reached (${rl.limit} requests per 15 min). Please retry in ${rl.retryAfterSec}s.`,
+      recoverable: true,
+    };
+    return new Response(`data: ${JSON.stringify(errEvent)}\n\n`, {
+      status: 429,
+      headers: {
+        "Content-Type": "text/event-stream; charset=utf-8",
+        "Cache-Control": "no-cache, no-transform",
+        "Retry-After": String(rl.retryAfterSec),
+      },
+    });
+  }
+
   let bp: BlueprintCase | undefined;
+  const rawKicadPcbText = payload.customBlueprint?.kicadPcbText;
+
   if (payload.customBlueprint) {
     const bomItems = parseSimpleBomCsv(payload.customBlueprint.bomCsv);
+    let svgContent = payload.customBlueprint.svgContent;
+    let bottomSvgContent: string | undefined;
+    let width = 1600;
+    let height = 1000;
+    let boardDimensionsMm: BlueprintCase["boardDimensionsMm"];
+
+    // Zero-PNG standalone .kicad_pcb support: render vector copper SVG directly on server if needed!
+    if (rawKicadPcbText && !svgContent && !payload.customBlueprint.imageDataUrl) {
+      const rendered = renderKicadPcbToSvg(rawKicadPcbText, payload.customBlueprint.code);
+      svgContent = rendered.svgContent;
+      bottomSvgContent = rendered.bottomSvgContent;
+      width = rendered.width;
+      height = rendered.height;
+      boardDimensionsMm = rendered.boardDimensionsMm;
+    }
+
     bp = {
       id: `custom-${Date.now()}`,
       code: payload.customBlueprint.code,
       title: payload.customBlueprint.title,
       discipline: "Custom",
       revision: "Custom",
+      isRealHardware: Boolean(rawKicadPcbText),
       description: "User-uploaded engineering blueprint audit package.",
       imageDataUrl: payload.customBlueprint.imageDataUrl,
-      svgContent: payload.customBlueprint.svgContent,
-      width: 1600,
-      height: 1000,
-      kicadSummary: payload.customBlueprint.kicadPcbText
-        ? parseKicadPcb(payload.customBlueprint.kicadPcbText)
-        : undefined,
+      svgContent,
+      bottomSvgContent,
+      boardDimensionsMm,
+      width,
+      height,
+      kicadSummary: rawKicadPcbText ? parseKicadPcb(rawKicadPcbText) : undefined,
       drcSummary: payload.customBlueprint.drcJsonText
         ? (() => {
             try {
@@ -92,30 +140,19 @@ export async function POST(req: NextRequest) {
     });
   }
 
-  if (payload.mode === "demo" && payload.customBlueprint) {
-    const errEvent: AuditStreamEvent = {
-      type: "error",
-      code: "CUSTOM_REQUIRES_LIVE_KEY",
-      message:
-        "Custom uploaded blueprints require Live Nebius Token Factory Mode (add NEBIUS_API_KEY in .env.local). You can still inspect real multi-scale tiles for your upload in the Tile Inspector tab, or test the full cascade on the 3 built-in blueprints in Demo Replay Mode.",
-      recoverable: true,
-    };
-    return new Response(`data: ${JSON.stringify(errEvent)}\n\n`, {
-      headers: {
-        "Content-Type": "text/event-stream; charset=utf-8",
-        "Cache-Control": "no-cache, no-transform",
-        Connection: "keep-alive",
-      },
-    });
-  }
-
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
       try {
         const generator =
           payload.mode === "live"
-            ? runLiveNemotronCascade(bp!)
-            : runDemoReplayCascade(bp!, { fast: payload.fast });
+            ? runLiveNemotronCascade(bp!, {
+                apiKeyOverride: byokKey,
+                kicadPcbText: rawKicadPcbText,
+              })
+            : runDemoReplayCascade(bp!, {
+                fast: payload.fast,
+                kicadPcbText: rawKicadPcbText,
+              });
 
         for await (const event of generator) {
           controller.enqueue(encodeSse(event));
@@ -141,6 +178,8 @@ export async function POST(req: NextRequest) {
       "Cache-Control": "no-cache, no-transform",
       Connection: "keep-alive",
       "X-Accel-Buffering": "no",
+      "X-RateLimit-Remaining": String(rl.remaining),
+      "X-RateLimit-Limit": String(rl.limit),
     },
   });
 }
